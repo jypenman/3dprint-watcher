@@ -6,6 +6,7 @@ shapely
 rtree
 networkx
 lxml
+charset_normalizer
 matplotlib
 fast_simplification
 tomli; python_version < "3.11"

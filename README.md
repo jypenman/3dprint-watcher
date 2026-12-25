@@ -55,6 +55,7 @@ All from **PyPI** (pypi.org, the official Python package index), downloaded once
 | rtree | fast lookups for the clearance finder | Rtree project | MIT |
 | networkx | splitting a file into separate parts | NetworkX project | BSD |
 | lxml | reading 3MF (it's zipped XML) | lxml project | BSD |
+| charset_normalizer | reading text (ASCII) STL files | Ahmed Tahri and contributors | MIT |
 | matplotlib | before / after pictures | Matplotlib project | Matplotlib (BSD-style) |
 | fast_simplification | lighter meshes for pictures | PyVista project | MIT |
 | tomli | reading the settings file (only on Python older than 3.11) | Taneli Hukkinen | MIT |
