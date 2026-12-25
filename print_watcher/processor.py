@@ -88,10 +88,13 @@ def _chamfer_mesh(mesh: trimesh.Trimesh, cfg: Config) -> tuple[trimesh.Trimesh, 
     return trimesh.util.concatenate(pieces), {"applied": applied, "notes": notes + sorted(sub_notes)}
 
 
-def process_file(path: str, cfg: Config, sibling_that_fits=None, render=True) -> dict:
-    """sibling_that_fits(path) -> other file of the same model that fits the printer, or None."""
+def process_file(path: str, cfg: Config, sibling_that_fits=None, render=True, sha: str | None = None) -> dict:
+    """sibling_that_fits(path) -> other file of the same model that fits the printer, or None.
+    sha is the file's content fingerprint (worked out here if not given)."""
+    from .state import file_sha
     bed = bed_of(cfg)
-    rec = {"path": os.path.abspath(path), "name": os.path.basename(path), "id": file_id(path),
+    sha = sha or file_sha(path)
+    rec = {"path": os.path.abspath(path), "name": os.path.basename(path), "sha": sha, "id": sha[:12],
            "group": group_key(path), "processed_at": time.strftime("%Y-%m-%d %H:%M"),
            "outputs": [], "notes": [], "needs_review": False}
     try:

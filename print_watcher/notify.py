@@ -19,7 +19,8 @@ def notify(title: str, message: str, open_path: str | None = None) -> None:
         if tn:  # lets a click open the review page
             args = [tn, "-title", title, "-message", message, "-sound", "Glass", "-group", "3dprint-watcher"]
             if open_path:
-                args += ["-open", "file://" + open_path.replace(" ", "%20")]
+                url = open_path if open_path.startswith("http") else "file://" + open_path.replace(" ", "%20")
+                args += ["-open", url]
             subprocess.run(args, timeout=10, check=False)
         else:
             subprocess.run(["osascript", "-e",

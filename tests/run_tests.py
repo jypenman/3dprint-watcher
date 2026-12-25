@@ -13,10 +13,10 @@ tmp = tempfile.mkdtemp(prefix="pw-test-")
 root = os.path.join(tmp, "3D Prints Share")
 subprocess.run([sys.executable, os.path.join(HERE, "make_samples.py"), root], check=True, capture_output=True)
 cfg = Config(watch_folder=root, notify=False, settle_seconds=0)
-w = Watcher(cfg, State(os.path.join(tmp, "state.json")))
+w = Watcher(cfg, State(os.path.join(tmp, "state.db")))
 w.process(sorted(scan_files(cfg)))
 write_review(w.state, cfg)
-by = {r["name"]: r for r in w.state.files.values()}
+by = {r["name"]: r for r in w.state.records()}
 expect = {"phone_stand.stl": "fits", "long_rail.stl": "rotated", "tray_set.stl": "repacked",
           "hinge_box.stl": "scaled", "garden_sign.stl": "redesign", "lid_v1.stl": "skipped-version",
           "lid_v2.stl": "fits", "bracket.3mf": "fits", "mated_pins.stl": "fits"}
@@ -56,5 +56,50 @@ check(0.05 < tab0 < tab6, f"1.2 mm mated tab chamfered but still on the bed ({ta
 hb = by["hinge_box.stl"]
 check(abs(hb["gaps_after"]["p10"] - hb["gaps_before"]["p10"]) < 0.03, f"hinge_box clearance kept {hb['gaps_before']['p10']} -> {hb['gaps_after']['p10']}")
 check(os.path.exists(os.path.join(cfg.review_dir, "review.html")), "review page written")
+
+# --- fingerprints: renames, moves, copies and edits ---------------------------------------
+import shutil, time as _t
+parts = os.path.join(root, "Parts")
+lid = by["lid_v2.stl"]; w.state.set_user_meta(lid["sha"], category="Kitchen", group_name="Lids")
+os.rename(os.path.join(parts, "lid_v2.stl"), os.path.join(parts, "lid_final.stl"))
+os.makedirs(os.path.join(root, "Moved"), exist_ok=True)
+shutil.move(os.path.join(parts, "bracket.3mf"), os.path.join(root, "Moved", "bracket.3mf"))
+shutil.copy(os.path.join(parts, "phone_stand.stl"), os.path.join(parts, "phone_stand copy.stl"))
+before = len(w.state.records())
+recs = w.process(sorted(scan_files(cfg)))
+check(recs == [], f"renamed, moved and copied files were not processed again ({len(recs)} processed)")
+check(len(w.state.records()) == before, "no duplicate records after rename / move / copy")
+r = w.state.record_by_sha(lid["sha"])
+check(r["name"] == "lid_final.stl" and "lid_v2.stl" in " ".join(r.get("renamed_from", [])), "rename is recorded")
+check(w.state.user_meta()[lid["sha"]]["category"] == "Kitchen", "category follows the file through a rename")
+# edit a file in place: new contents -> processed again, old version marked replaced
+p = os.path.join(parts, "garden_sign.stl")
+m = trimesh.load(p); m.apply_scale(0.5); m.export(p)
+recs = w.process([p])
+check(len(recs) == 1 and recs[0]["status"] != "redesign", f"edited file processed again ({recs[0]['status'] if recs else 'none'})")
+check(not any(x["name"] == "garden_sign.stl" and x["status"] == "redesign" for x in w.state.records()), "old version of edited file hidden")
+# a fresh State on the same database remembers everything
+from print_watcher.state import State as S2
+check(len(S2(os.path.join(tmp, "state.db")).records()) == len(w.state.records()), "database survives a restart")
+
+# --- live review page server -----------------------------------------------------------
+import json, urllib.request, urllib.error
+cfg.review_port = 18765
+from print_watcher.server import start_server
+srv = start_server(w.state, cfg)
+page = urllib.request.urlopen("http://127.0.0.1:18765/").read().decode()
+check("3dprint-watcher review" in page and lid["sha"] in page, "live page serves")
+req = urllib.request.Request("http://127.0.0.1:18765/api/meta", data=json.dumps({"sha": lid["sha"], "decision": "ok", "note": "hi"}).encode(),
+                             headers={"Content-Type": "application/json", "X-PW": "1"}, method="POST")
+urllib.request.urlopen(req).read()
+check(w.state.user_meta()[lid["sha"]]["note"] == "hi", "live page saves choices to the database")
+bad = urllib.request.Request("http://127.0.0.1:18765/api/meta", data=json.dumps({"sha": lid["sha"], "note": "x"}).encode(),
+                             headers={"Content-Type": "application/json"}, method="POST")
+try:
+    urllib.request.urlopen(bad); ok = False
+except urllib.error.HTTPError as e:
+    ok = e.code == 403
+check(ok, "save without the page's header is refused")
+srv.shutdown()
 print(f"\n{'All passed' if not fails else str(fails) + ' failed'} ({tmp})")
 sys.exit(1 if fails else 0)

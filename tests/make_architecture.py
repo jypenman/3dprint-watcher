@@ -17,9 +17,9 @@ box(33, 70, 28, 21, "2. Watcher (background)", ["looks every 20 s", "waits until
 box(67, 70, 30, 21, "3. Fit to the 150 mm bed", ["fits as is", "else turn it on the bed", "else lay parts out again", "else shrink (70% min) and", "restore gaps / review list"])
 box(103, 70, 26, 21, "4. Chamfer + save", ["0.5 mm on bed edges", "skips walls < 3 mm", "and holes < 2 mm", "writes a print-ready STL"])
 arrow((27.5, 80), (32.5, 80)); arrow((61.5, 80), (66.5, 80)); arrow((97.5, 80), (102.5, 80))
-box(67, 52, 30, 13, "Version check", ["lid_v1 too big but lid_v2", "fits: v1 is not resized"], "#eef7ee", "#3a9a4a")
+box(67, 52, 30, 13, "Already done? Other version?", ["same fingerprint: skipped", "lid_v2 fits: v1 not resized"], "#eef7ee", "#3a9a4a")
 arrow((82, 65), (82, 69.5))
-box(103, 52, 26, 13, "5. Tell you", ["Mac notification", "review page updated", "(Reminders item: optional)"], "#fde8e8", "#c84040")
+box(103, 52, 26, 13, "5. Tell you", ["Mac notification", "review page, live at", "127.0.0.1:8765 (this Mac)"], "#fde8e8", "#c84040")
 arrow((116, 69.5), (116, 65.5))
 # storage
 ax.text(1, 47.5, "Where things are stored", fontsize=15, weight="bold")
@@ -29,7 +29,8 @@ box(1, -3, 60, 48, "On this Mac only (not synced)", [
     "    venv/           its own Python + libraries     370 MB",
     "    3dprint-watcher   the command",
     "    config.toml     your settings (folder, bed, chamfer)",
-    "    state.json      which files it has done",
+    "    state.db        what it has done (by file fingerprint),",
+    "                    your categories, groups and answers",
     "    watcher.log     its log",
     "",
     "/opt/homebrew/bin/3dprint-watcher   shortcut to the command",

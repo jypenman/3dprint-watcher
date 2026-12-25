@@ -8,7 +8,7 @@ from .config import Config
 from .notify import notify, add_reminder
 from .processor import assess, process_file, FITTING
 from .report import write_review
-from .state import State
+from .state import State, file_sha
 from .versions import group_key
 
 
@@ -66,19 +66,19 @@ class Watcher:
         self.render = render
 
     # --- version matching -------------------------------------------------------------
-    def _assess_cached(self, p: str) -> dict | None:
+    def _assess_cached(self, p: str, sha: str | None = None) -> dict | None:
         try:
-            st = os.stat(p)
+            sha = sha or file_sha(p)
         except OSError:
             return None
-        a = self.state.data["assess"].get(p)
-        if a and a.get("mtime") == st.st_mtime:
+        a = self.state.assess_get(sha)
+        if a:
             return a
         try:
-            a = assess(p, self.cfg) | {"mtime": st.st_mtime}
+            a = assess(p, self.cfg)
         except Exception:
-            a = {"fits_printer": False, "how": "unreadable", "mtime": st.st_mtime}
-        self.state.data["assess"][p] = a
+            a = {"fits_printer": False, "how": "unreadable"}
+        self.state.assess_set(sha, a)
         return a
 
     def sibling_that_fits(self, path: str) -> str | None:
@@ -100,15 +100,47 @@ class Watcher:
         return None
 
     # --- processing -------------------------------------------------------------------
-    def process(self, paths: list[str]) -> list[dict]:
-        for p in paths:            # assess the whole batch first so versions see each other
-            self._assess_cached(p)
-        recs = []
+    def process(self, paths: list[str], force: bool = False) -> list[dict]:
+        """Process files. A file whose contents were already processed (renamed, moved or copied)
+        is only noted under its new name, never processed again, unless force is set."""
+        todo = []
         for p in paths:
-            rec = process_file(p, self.cfg, self.sibling_that_fits, render=self.render)
-            self.state.files[os.path.abspath(p)] = rec
-            st = os.stat(p)
-            self.state.data["seen"][p] = [st.st_size, st.st_mtime]
+            p = os.path.abspath(p)
+            try:
+                st = os.stat(p)
+                sha = file_sha(p)
+            except OSError:
+                continue
+            known = self.state.record_by_sha(sha)
+            if known and not force:
+                old = known["path"]
+                if old != p and os.path.exists(old):
+                    known.setdefault("copies", [])
+                    if p not in known["copies"]:
+                        known["copies"].append(p)
+                    self.state.put_record(known)
+                    print(f"[same as {os.path.basename(old)}] {os.path.basename(p)}: identical contents, skipped")
+                elif old != p:
+                    self.state.move_record(sha, p)
+                    print(f"[renamed] {os.path.basename(old)} -> {os.path.basename(p)}: already processed, skipped")
+                else:
+                    self.state.mark_missing(sha, False)
+                self.state.set_seen(p, st.st_size, st.st_mtime, sha)
+                continue
+            todo.append((p, sha, st))
+        for p, sha, _ in todo:      # assess the whole batch first so versions see each other
+            self._assess_cached(p, sha)
+        recs = []
+        for p, sha, st in todo:
+            # this path used to hold other contents: that older version is replaced
+            for r in self.state.q("SELECT sha FROM files WHERE path=? AND sha<>?", (p, sha)):
+                old = self.state.record_by_sha(r["sha"])
+                old["missing"] = True
+                old["replaced_by"] = sha
+                self.state.put_record(old)
+            rec = process_file(p, self.cfg, self.sibling_that_fits, render=self.render, sha=sha)
+            self.state.put_record(rec)
+            self.state.set_seen(p, st.st_size, st.st_mtime, sha)
             recs.append(rec)
             print(f"[{rec['status']}] {rec['name']}: {'; '.join(rec['notes']) or 'ok'}")
         self.resolve_versions()
@@ -116,51 +148,60 @@ class Watcher:
 
     def resolve_versions(self):
         """An oversized file stops needing review once another version of it fits."""
-        for p, rec in self.state.files.items():
+        for rec in self.state.records():
+            p = rec["path"]
             if rec.get("status") in ("scaled", "redesign") and os.path.exists(p):
                 other = self.sibling_that_fits(p)
-                if other:
-                    rec["resolved_by"] = other
-                    rec["needs_review"] = False
-                elif rec.get("resolved_by"):
-                    rec.pop("resolved_by")
-                    rec["needs_review"] = True
+                changed = False
+                if other and rec.get("resolved_by") != other:
+                    rec["resolved_by"], rec["needs_review"], changed = other, False, True
+                elif not other and rec.get("resolved_by"):
+                    rec.pop("resolved_by"); rec["needs_review"] = True; changed = True
+                if changed:
+                    self.state.put_record(rec)
+
+    def check_missing(self, files: dict):
+        """Mark processed files whose contents are no longer anywhere in the folder."""
+        present = {s for (_, _, s) in self.state.seen().values() if s}
+        for rec in self.state.records():
+            if rec["path"] not in files and rec["sha"] not in present:
+                self.state.mark_missing(rec["sha"], True)
 
     def tick(self, process_existing: bool = False) -> list[dict]:
-        cfg, data = self.cfg, self.state.data
+        cfg, st = self.cfg, self.state
         now = time.time()
         files = scan_files(cfg)
-        if not data["baseline_done"] and not process_existing:
-            data["seen"] = {p: list(v) for p, v in files.items()}
-            data["baseline_done"] = True
-            self.state.save()
+        if not st.meta("baseline_done") and not process_existing:
+            for p, (size, mtime) in files.items():
+                st.set_seen(p, size, mtime, None)
+            st.set_meta("baseline_done", True)
             print(f"Watching {cfg.watch_folder}: {len(files)} existing files noted, only new ones get processed.")
             return []
-        data["baseline_done"] = True
+        st.set_meta("baseline_done", True)
+        seen, pending = st.seen(), st.pending()
         ready = []
         for p, (size, mtime) in files.items():
-            if data["seen"].get(p) == [size, mtime]:
+            s = seen.get(p)
+            if s and (s[0], s[1]) == (size, mtime):
                 continue
-            pend = data["pending"].get(p)
-            if not pend or pend[0] != size or pend[1] != mtime:
-                data["pending"][p] = [size, mtime, now]
+            pend = pending.get(p)
+            if not pend or (pend[0], pend[1]) != (size, mtime):
+                st.set_pending(p, size, mtime, now)
                 continue
             if now - pend[2] >= cfg.settle_seconds and now - mtime >= cfg.settle_seconds:
                 ready.append(p)
-        for p in list(data["seen"]):
+        for p in seen:
             if p not in files:
-                data["seen"].pop(p, None)
-                if p in self.state.files:
-                    self.state.files[p]["status_note"] = "original file removed"
-                    self.state.files[p]["needs_review"] = False
+                st.drop_seen(p)
         recs = []
         if ready:
             for p in ready:
-                data["pending"].pop(p, None)
+                st.drop_pending(p)
             recs = self.process(sorted(ready))
-            page = write_review(self.state, cfg)
+        self.check_missing(files)
+        if ready:
+            page = write_review(st, cfg)
             self.announce(recs, page)
-        self.state.save()
         return recs
 
     def announce(self, recs: list[dict], page: str):
@@ -177,13 +218,17 @@ class Watcher:
         if review:
             names = ", ".join(r["name"] for r in review[:3])
             parts.append(f"{len(review)} too big, please review: {names}")
-        notify("3dprint-watcher", "; ".join(parts) or "processed", page if review else None)
+        url = f"http://127.0.0.1:{self.cfg.review_port}/" if self.cfg.review_server else page
+        notify("3dprint-watcher", "; ".join(parts) or "processed", url if review else None)
         if self.cfg.reminders:
             for r in review:
-                add_reminder(f"Review 3D print: {r['name']}", "; ".join(r["notes"]) + f"\n{page}",
+                add_reminder(f"Review 3D print: {r['name']}", "; ".join(r["notes"]) + f"\n{url}",
                              self.cfg.reminders_list)
 
     def run(self, process_existing: bool = False):
+        if self.cfg.review_server:
+            from .server import start_server
+            start_server(self.state, self.cfg)
         print(f"3dprint-watcher running. Folder: {self.cfg.watch_folder}. Ctrl-C to stop.")
         while True:
             try:

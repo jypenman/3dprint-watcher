@@ -4,7 +4,8 @@
   3dprint-watcher run --process-existing   also process files already in the folder
   3dprint-watcher scan [--dry-run]    process every file in the folder that hasn't been done yet
   3dprint-watcher process FILE ...    process specific files now
-  3dprint-watcher review              open the review page
+  3dprint-watcher review              open the review page (live at http://127.0.0.1:8765/ while running)
+  3dprint-watcher serve               just the review page server
   3dprint-watcher status              short summary
   3dprint-watcher install-agent       start automatically at login (launchd)
   3dprint-watcher uninstall-agent
@@ -36,7 +37,8 @@ def main(argv=None):
     r.add_argument("--once", action="store_true", help="one pass, then exit")
     s = sub.add_parser("scan"); s.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("process"); p.add_argument("files", nargs="+")
-    sub.add_parser("review"); sub.add_parser("status")
+    p.add_argument("--force", action="store_true", help="process again even if already done")
+    sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("serve")
     sub.add_parser("install-agent"); sub.add_parser("uninstall-agent")
     a = ap.parse_args(argv)
 
@@ -55,31 +57,44 @@ def main(argv=None):
         else:
             w.run(a.process_existing)
     elif a.cmd == "scan":
-        todo = [p for p, v in scan_files(cfg).items()
-                if w.state.files.get(p, {}).get("mtime") != v[1]]
+        from .state import file_sha
+        files = scan_files(cfg)
         if a.dry_run:
-            for p in todo:
+            for p in sorted(files):
                 try:
-                    print(f"{assess(p, cfg)['how']:>10}  {p}")
+                    done = w.state.record_by_sha(file_sha(p))
+                    print(f"{'done' if done else assess(p, cfg)['how']:>10}  {p}")
                 except Exception as e:
                     print(f"{'error':>10}  {p}  ({e})")
             return
-        w.process(sorted(todo))
-        w.state.data["baseline_done"] = True
-        w.state.data["seen"].update({p: list(v) for p, v in scan_files(cfg).items()})
-        page = write_review(w.state, cfg); w.state.save(); print(f"Review page: {page}")
+        w.process(sorted(files))          # already-done contents are skipped by fingerprint
+        w.state.set_meta("baseline_done", True)
+        w.check_missing(files)
+        page = write_review(w.state, cfg); print(f"Review page: {page}")
     elif a.cmd == "process":
-        recs = w.process([os.path.abspath(f) for f in a.files])
-        page = write_review(w.state, cfg); w.state.save()
+        recs = w.process([os.path.abspath(f) for f in a.files], force=a.force)
+        page = write_review(w.state, cfg)
         w.announce(recs, page); print(f"Review page: {page}")
     elif a.cmd == "review":
         page = write_review(w.state, cfg)
-        subprocess.run(["open", page]) if sys.platform == "darwin" else print(page)
+        target = page
+        if cfg.review_server:
+            import urllib.request
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{cfg.review_port}/api/data", timeout=2)
+                target = f"http://127.0.0.1:{cfg.review_port}/"
+            except Exception:
+                print("The watcher isn't running, so this opens the file copy (choices stay in that browser).")
+        subprocess.run(["open", target]) if sys.platform == "darwin" else print(target)
+    elif a.cmd == "serve":
+        from .server import start_server
+        start_server(w.state, cfg, background=False)
     elif a.cmd == "status":
         from collections import Counter
-        c = Counter(r.get("status") for r in w.state.files.values())
-        print(f"Folder: {cfg.watch_folder}\nProcessed: {dict(c)}\n"
-              f"Waiting for review: {sum(1 for r in w.state.files.values() if r.get('needs_review') and not r.get('resolved_by'))}")
+        recs = w.state.records()
+        c = Counter(r.get("status") for r in recs)
+        print(f"Folder: {cfg.watch_folder}\nDatabase: {w.state.path}\nProcessed: {dict(c)}\n"
+              f"Waiting for review: {sum(1 for r in recs if r.get('needs_review') and not r.get('resolved_by'))}")
     elif a.cmd == "install-agent":
         install_agent(a.config)
     elif a.cmd == "uninstall-agent":

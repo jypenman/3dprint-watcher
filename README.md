@@ -16,9 +16,17 @@ A terminal tool for the Mac that watches the 3D Prints folder and, for every new
    - smaller than 70% would be needed: no copy, flagged for redesign
 3. **Skips resizing** when another version of the same model in the same folder fits
    (`lid_v1` / `lid_v2`, `lid final`, `lid (1)`, `lid 2026-12-20` all count as one model; `panel_1` / `panel_2` don't).
-4. **Notifies you** (macOS notification) and keeps a **review page** of the models that were too big,
-   with before / after pictures, and buttons to mark each one "shrunk copy is fine", "needs a redesign" or "ignore".
-   "Copy my answers for Claude" puts your choices on the clipboard to paste to Claude.
+4. **Notifies you** (macOS notification) and keeps a **review page** at http://127.0.0.1:8765/ while it runs:
+   - three tabs: too big (needs your look), another version fits, handled automatically
+   - files with similar names ("lid_v1", "lid v2 (1)") sit in a group that opens and closes
+   - give any model a **category**, or put models in **groups of your own** (tick several, then "Apply to selected")
+   - mark each too-big model "shrunk copy is fine", "needs a redesign" or "ignore", with a note
+   - "Copy my answers for Claude" puts your choices on the clipboard to paste to Claude
+   Your choices are saved in the watcher's database on your Mac. A read-only copy, `_3dprint-watcher/review.html`,
+   sits in the watched folder so you can look from your phone (choices made there stay in that browser).
+5. **Remembers what it has done** in a database (`~/.3dprint-watcher/state.db`), by a fingerprint of each file's
+   contents (SHA-256). Rename a file, move it to another folder or copy it, and it isn't processed again; your
+   categories and groups follow it. Change the file's contents and it is processed again.
 
 Originals are never changed. Print-ready copies go in a `Print-ready` subfolder beside each original
 (`name_ready.stl`, `name_ready_scaled82.stl`, `name_ready_plate2.stl`). The review page is
@@ -68,7 +76,7 @@ cd /path/to/3dprint-watcher
 3dprint-watcher run             # watch in a Terminal window (new files only)
 3dprint-watcher install-agent   # or start it at every login
 ```
-Other commands: `3dprint-watcher process FILE...`, `3dprint-watcher scan`, `3dprint-watcher review`, `3dprint-watcher status`,
+Other commands: `3dprint-watcher process FILE... [--force]`, `3dprint-watcher serve`, `3dprint-watcher scan`, `3dprint-watcher review`, `3dprint-watcher status`,
 `3dprint-watcher uninstall-agent`. Settings: `~/.3dprint-watcher/config.toml` (see `config.example.toml`).
 Optional: `brew install terminal-notifier` so clicking a notification opens the review page; `reminders = true`
 in the config to also add a Reminders item for each model to review.
