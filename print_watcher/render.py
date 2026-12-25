@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
 
-def _simplify(mesh: trimesh.Trimesh, max_faces: int = 25000) -> trimesh.Trimesh:
+def _simplify(mesh: trimesh.Trimesh, max_faces: int = 12000) -> trimesh.Trimesh:
     if len(mesh.faces) <= max_faces:
         return mesh
     try:
@@ -21,15 +21,22 @@ def _simplify(mesh: trimesh.Trimesh, max_faces: int = 25000) -> trimesh.Trimesh:
 
 
 def _split_long(m: trimesh.Trimesh, parts: int = 30, max_faces: int = 60000) -> trimesh.Trimesh:
-    """Cut long thin triangles into small ones so matplotlib draws them in the right order."""
+    """Cut long thin triangles into smaller ones so matplotlib draws them in the right order.
+    Done one step at a time and stopped before the count passes max_faces, so a big model
+    can never balloon in memory (each step makes up to 4x the triangles)."""
+    if len(m.faces) * 4 > max_faces:
+        return m
     edge = float(m.extents.max()) / parts
+    v, f = m.vertices, m.faces
     try:
-        v, f = trimesh.remesh.subdivide_to_size(m.vertices, m.faces, max_edge=edge, max_iter=6)
-        if len(f) <= max_faces:
-            return trimesh.Trimesh(v, f, process=False)
+        for _ in range(4):
+            lengths = np.linalg.norm(v[f[:, [1, 2, 0]]] - v[f], axis=2).max(axis=1)
+            if lengths.max() <= edge or len(f) * 4 > max_faces:
+                break
+            v, f = trimesh.remesh.subdivide(v, f, face_index=np.nonzero(lengths > edge)[0])
+        return trimesh.Trimesh(v, f, process=False)
     except Exception:
-        pass
-    return m
+        return m
 
 
 def draw_model(ax, mesh, bed=None, color=(0.25, 0.55, 0.85), title=None):

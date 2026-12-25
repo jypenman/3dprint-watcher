@@ -9,6 +9,7 @@ from .notify import notify, add_reminder
 from .processor import assess, process_file, FITTING
 from .report import write_review
 from .state import State, file_sha
+from .guard import run_guarded
 from .versions import group_key
 
 
@@ -59,6 +60,21 @@ def scan_files(cfg: Config) -> dict[str, tuple[int, float]]:
     return out
 
 
+def _process_in_worker(path, cfg, sibling, render, sha):
+    """Runs in its own process (see guard.py)."""
+    return process_file(path, cfg, (lambda _p: sibling), render=render, sha=sha)
+
+
+def _probe_in_worker(path, cfg, tmpdir):
+    """Does all the work for one file, but writes only into tmpdir (nothing beside the original)."""
+    import copy
+    c = copy.copy(cfg)
+    c.output_subfolder = os.path.join(tmpdir, "out")
+    c.review_folder = os.path.join(tmpdir, "review")
+    rec = process_file(path, c, (lambda _p: None), render=True)
+    return {"status": rec.get("status"), "notes": rec.get("notes", [])}
+
+
 class Watcher:
     def __init__(self, cfg: Config, state: State | None = None, render: bool = True):
         self.cfg = cfg
@@ -74,10 +90,9 @@ class Watcher:
         a = self.state.assess_get(sha)
         if a:
             return a
-        try:
-            a = assess(p, self.cfg)
-        except Exception:
-            a = {"fits_printer": False, "how": "unreadable"}
+        kind, res = run_guarded(assess, p, self.cfg, max_mb=self.cfg.max_memory_mb,
+                                max_seconds=min(self.cfg.max_seconds, 300))
+        a = res if kind == "ok" else {"fits_printer": False, "how": "too heavy" if kind in ("memory", "timeout") else "unreadable"}
         self.state.assess_set(sha, a)
         return a
 
@@ -138,7 +153,19 @@ class Watcher:
                 old["missing"] = True
                 old["replaced_by"] = sha
                 self.state.put_record(old)
-            rec = process_file(p, self.cfg, self.sibling_that_fits, render=self.render, sha=sha)
+            a = self.state.assess_get(sha) or {}
+            sibling = None if a.get("fits_printer") else self.sibling_that_fits(p)
+            kind, res = run_guarded(_process_in_worker, p, self.cfg, sibling, self.render, sha,
+                                    max_mb=self.cfg.max_memory_mb, max_seconds=self.cfg.max_seconds)
+            if kind == "ok":
+                rec = res
+            else:
+                rec = {"path": p, "name": os.path.basename(p), "sha": sha, "id": sha[:12], "status": "error",
+                       "needs_review": True, "outputs": [], "size": st.st_size, "mtime": st.st_mtime,
+                       "processed_at": time.strftime("%Y-%m-%d %H:%M"),
+                       "notes": [("skipped: " + res.splitlines()[0] + ". Too detailed to process here; "
+                                  "'3dprint-watcher process --force' tries again")
+                                 if kind in ("memory", "timeout") else f"couldn't process: {res.splitlines()[0]}"]}
             self.state.put_record(rec)
             self.state.set_seen(p, st.st_size, st.st_mtime, sha)
             recs.append(rec)
@@ -190,19 +217,59 @@ class Watcher:
                 continue
             if now - pend[2] >= cfg.settle_seconds and now - mtime >= cfg.settle_seconds:
                 ready.append(p)
+            # (a file waiting its turn keeps its pending entry, so it stays ready next pass)
         for p in seen:
             if p not in files:
                 st.drop_seen(p)
         recs = []
+        ready = sorted(ready)[: max(1, int(cfg.batch_limit))]   # the rest wait for the next pass
         if ready:
             for p in ready:
                 st.drop_pending(p)
-            recs = self.process(sorted(ready))
+            recs = self.process(ready)
         self.check_missing(files)
+        bulk = st.meta("bulk")
         if ready:
             page = write_review(st, cfg)
-            self.announce(recs, page)
+            if bulk is None:
+                self.announce(recs, page)
+            else:   # working through the existing files: one notification at the end, not one per pass
+                for r in recs:
+                    k = ("review" if r.get("needs_review") and not r.get("resolved_by") else
+                         "errors" if r.get("status") == "error" else
+                         "skipped" if r.get("status") == "skipped-version" else "ok")
+                    bulk[k] = bulk.get(k, 0) + 1
+                st.set_meta("bulk", bulk)
+        if bulk is not None and not st.pending():
+            st.set_meta("bulk", None)
+            page = write_review(st, cfg)
+            if cfg.notify:
+                url = f"http://127.0.0.1:{cfg.review_port}/" if cfg.review_server else page
+                notify("3dprint-watcher", f"Existing files done: {bulk.get('ok', 0)} ready to print, "
+                       f"{bulk.get('review', 0) + bulk.get('errors', 0)} to review, "
+                       f"{bulk.get('skipped', 0)} covered by another version", url)
         return recs
+
+    def queue_existing(self) -> int:
+        """Hand every file not yet processed (by fingerprint) to the background watcher,
+        which works through them a few per pass. Returns how many were queued."""
+        n = 0
+        now = time.time()
+        for p, (size, mtime) in scan_files(self.cfg).items():
+            try:
+                sha = file_sha(p)
+            except OSError:
+                continue
+            if self.state.record_by_sha(sha):
+                self.state.set_seen(p, size, mtime, sha)
+                continue
+            self.state.drop_seen(p)
+            self.state.set_pending(p, size, mtime, now - self.cfg.settle_seconds - 1)
+            n += 1
+        self.state.set_meta("baseline_done", True)
+        if n:
+            self.state.set_meta("bulk", {"ok": 0, "review": 0, "skipped": 0, "errors": 0})
+        return n
 
     def announce(self, recs: list[dict], page: str):
         if not recs or not self.cfg.notify:

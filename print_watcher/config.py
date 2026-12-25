@@ -32,6 +32,9 @@ class Config:
     poll_seconds: float = 20.0
     review_server: bool = True      # serve the review page at http://127.0.0.1:<review_port>/ (this Mac only)
     review_port: int = 8765
+    max_memory_mb: float = 3000     # a model needing more is skipped and put on the review list
+    max_seconds: float = 600        # same for a model that takes longer than this
+    batch_limit: int = 8            # files processed per pass, so the Mac and the review page stay responsive
     settle_seconds: float = 15.0  # wait until a file stops changing (iCloud downloads)
     notify: bool = True
     reminders: bool = False       # also add a Reminders item for each model needing review

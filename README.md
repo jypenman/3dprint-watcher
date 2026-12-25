@@ -40,6 +40,15 @@ Originals are never changed. Print-ready copies go in a `Print-ready` subfolder 
 | ![rotated](docs/3_rotated.png) | ![repacked](docs/4_repacked.png) |
 | ![mated](docs/5_mated_chamfer.png) | |
 
+## Safety limits on your Mac
+Each model is handled in its own worker process with a **3000 MB memory cap** and a **10 minute time limit**
+(`max_memory_mb`, `max_seconds`). The cap is checked ten times a second using the same "Memory" figure Activity
+Monitor shows; on Linux the kernel also enforces it. macOS has no per-process memory limit, so there the watchdog is
+what stops it. A model that hits either limit is stopped, put on the review list as "too detailed", and not retried
+unless you run `3dprint-watcher process --force FILE`. Existing files are worked through 8 per pass
+(`batch_limit`), so the Mac stays usable. `3dprint-watcher probe` tries files in a capped worker and reports memory and
+time without writing anything beside them.
+
 ## What it can't do safely (so it tells you instead)
 - **Holes for hardware shrink** when a model is shrunk (a 3.2 mm screw hole becomes 2.6 mm). It lists the round holes it found.
 - **Mating parts in separate files** (a box in one file, its lid in another) are shrunk separately. Each is
