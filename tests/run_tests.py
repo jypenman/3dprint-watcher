@@ -114,6 +114,18 @@ def main():
           f"queued {n} existing files ({uniq} different), all done in {passes} passes of 2")
     check(w2.state.meta("bulk") is None, "one summary at the end of the queue")
 
+    # --- only one job at a time --------------------------------------------------------------
+    env = dict(os.environ, HOME=tmp)
+    cmd = [sys.executable, "-m", "print_watcher", "--folder", root, "probe", os.path.join(root, "Parts", "hinge_box.stl")]
+    first = subprocess.Popen(cmd, env=env, cwd=os.path.dirname(HERE), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    import time as _tm; _tm.sleep(1.0)
+    second = subprocess.run(cmd, env=env, cwd=os.path.dirname(HERE), capture_output=True, text=True)
+    first.wait(120)
+    check(second.returncode != 0 and "already running" in (second.stdout + second.stderr),
+          "a second job is refused while one runs")
+    third = subprocess.run(cmd, env=env, cwd=os.path.dirname(HERE), capture_output=True, text=True)
+    check(third.returncode == 0, "the lock is released when the first job ends")
+
     # --- live review page server -----------------------------------------------------------
     import json, urllib.request, urllib.error
     cfg.review_port = 18765

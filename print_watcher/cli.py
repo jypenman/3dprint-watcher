@@ -55,6 +55,10 @@ def main(argv=None):
         cfg.watch_folder = os.path.expanduser(a.folder)
     if a.cmd in ("run", "scan") and not os.path.isdir(cfg.watch_folder):
         sys.exit(f"Folder not found: {cfg.watch_folder}\nSet watch_folder in ~/.3dprint-watcher/config.toml")
+    from . import lock
+    if a.cmd in ("run", "process", "probe") or (a.cmd == "scan" and not a.dry_run):
+        # the login agent waits its turn; anything you start by hand stops with a message
+        lock.acquire(wait=(a.cmd == "run" and not a.once), what=f"3dprint-watcher {a.cmd}")
     w = Watcher(cfg)
 
     if a.cmd == "run":

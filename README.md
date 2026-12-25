@@ -45,7 +45,8 @@ Each model is handled in its own worker process with a **3000 MB memory cap** an
 (`max_memory_mb`, `max_seconds`). The cap is checked ten times a second using the same "Memory" figure Activity
 Monitor shows; on Linux the kernel also enforces it. macOS has no per-process memory limit, so there the watchdog is
 what stops it. A model that hits either limit is stopped, put on the review list as "too detailed", and not retried
-unless you run `3dprint-watcher process --force FILE`. Existing files are worked through 8 per pass
+unless you run `3dprint-watcher process --force FILE`. Only one job runs at a time (watcher, scan, process or probe; a
+lock file makes a second one stop with a message), and it handles one model at a time. Existing files are worked through 8 per pass
 (`batch_limit`), so the Mac stays usable. `3dprint-watcher probe` tries files in a capped worker and reports memory and
 time without writing anything beside them.
 
