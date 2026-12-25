@@ -1,0 +1,26 @@
+# ~/.3dprint-watcher/config.toml  (every line is optional; these are the defaults)
+watch_folder = "~/Library/Mobile Documents/com~apple~CloudDocs/3D Prints Share"
+
+# Flashforge Adventurer 3
+bed_x = 150
+bed_y = 150
+bed_z = 150
+margin = 5          # mm kept clear on each side of the bed
+z_margin = 5
+
+chamfer_size = 0.5          # mm at 45 degrees on edges that touch the bed
+chamfer_min_feature = 3.0   # walls / pegs narrower than this keep a sharp edge
+chamfer_min_hole = 2.0      # holes smaller than this keep a sharp edge
+chamfer_mate_gap = 1.0      # ...unless mated: anything within 1 mm of its partner is chamfered anyway
+
+min_scale = 0.70            # never shrink below 70%; flag for redesign instead
+gap_max = 1.0               # air gaps up to 1 mm count as clearances to keep
+gap_max_offset = 0.10       # most the skin may move inward to restore clearances
+
+output_subfolder = "Print-ready"     # made beside each original
+review_folder = "_3dprint-watcher"     # review page lives here, inside the watched folder
+poll_seconds = 20
+settle_seconds = 15                  # wait until a file stops changing
+notify = true
+reminders = false                    # true = also add a Reminders item for each model to review
+reminders_list = "Reminders"

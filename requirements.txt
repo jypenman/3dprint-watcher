@@ -1,0 +1,11 @@
+numpy
+scipy
+trimesh
+manifold3d
+shapely
+rtree
+networkx
+lxml
+matplotlib
+fast_simplification
+tomli; python_version < "3.11"
